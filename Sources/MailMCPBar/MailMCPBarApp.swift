@@ -1,4 +1,5 @@
 import AppKit
+import MPMenuBarKit
 import SwiftUI
 
 /// Menu bar agent: status, send approvals, Claude setup, skills, activity and settings for the MCP server.
@@ -7,7 +8,8 @@ struct MailMCPBarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        MenuBarExtra {
+        // Hidden while another MP Consulting app shows the shared icon (see `MenuBarGroup`).
+        MenuBarExtra(isInserted: Binding(get: { !delegate.group.hidesOwnIcon }, set: { _ in })) {
             MenuContent(model: delegate.model)
         } label: {
             MenuBarIcon(model: delegate.model)
@@ -35,6 +37,15 @@ struct MenuBarIcon: View {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AgentModel()
+    /// The shared menu bar icon of the MP Consulting apps; this app's panel opens under it while grouped.
+    lazy var group = MenuBarGroup(member: MenuBarMember(
+        id: Bundle.main.bundleIdentifier ?? "com.mpconsulting.AppleMailMCP",
+        name: "Apple Mail MCP", symbol: "envelope", order: 10
+    )) { [weak self] anchor in
+        guard let self else { return }
+        groupPanel.show(MenuContent(model: model), below: anchor)
+    }
+    private let groupPanel = MenuBarPanel()
     private var approvalPanel: NSPanel?
     private var previewWindows: [NSWindow] = []
 
@@ -43,6 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.openApprovalWindow = { [weak self] in self?.showApprovals() }
         model.closeApprovalWindow = { [weak self] in self?.approvalPanel?.orderOut(nil) }
         model.start()
+        model.menuBarGroup = group
+        group.start()
+        syncGroup()
         if CommandLine.arguments.contains("--preview") { showPreview() }
         if let index = CommandLine.arguments.firstIndex(of: "--snapshot"), index + 1 < CommandLine.arguments.count {
             let folder = URL(filePath: CommandLine.arguments[index + 1])
@@ -52,6 +66,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Snapshots.render(model: model, to: folder)
                 NSApp.terminate(nil)
             }
+        }
+    }
+
+    /// Keeps this app's badge and problem current in the shared menu.
+    private func syncGroup() {
+        withObservationTracking {
+            group.update(badge: model.pending.count, problem: model.hasProblem ? "Needs attention" : nil)
+        } onChange: {
+            Task { @MainActor [weak self] in self?.syncGroup() }
         }
     }
 

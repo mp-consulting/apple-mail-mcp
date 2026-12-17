@@ -25,6 +25,9 @@ struct MessageSource {
     /// Without angle brackets.
     var messageID: String
     var date: Date
+    /// For a reply: the original's Message-ID and the thread's, without angle brackets.
+    var inReplyTo: String? = nil
+    var references: [String] = []
 
     struct Attachment {
         var name: String
@@ -49,6 +52,8 @@ struct MessageSource {
         if !to.isEmpty { headers.append("To: " + Self.addressList(to)) }
         if !cc.isEmpty { headers.append("Cc: " + Self.addressList(cc)) }
         if !bcc.isEmpty { headers.append("Bcc: " + Self.addressList(bcc)) }
+        if let inReplyTo, !inReplyTo.isEmpty { headers.append("In-Reply-To: <\(inReplyTo)>") }
+        if !references.isEmpty { headers.append("References: " + references.map { "<\($0)>" }.joined(separator: "\n ")) }
 
         var body = bodyPart()
         if !attachments.isEmpty {
@@ -189,7 +194,7 @@ enum ImportMailbox {
     }
 }
 
-/// The import route for new messages, an opt-in setting (``Settings/importCompose``): the server writes the message
+/// The import route for new messages and replies, an opt-in setting (``Settings/importCompose``): the server writes the message
 /// itself, Mail imports it and moves it to the sending account's Drafts, and sending is Mail's Redirect of that draft.
 /// Mail never sets the body, so it never wraps it. The cost: each import leaves an empty "Import" mailbox in On My
 /// Mac, which Mail does not let scripts delete.
@@ -234,7 +239,8 @@ struct ImportComposer {
         let domain = sender.address.split(separator: "@").last.map(String.init) ?? "localhost"
         let source = MessageSource(
             from: sender, to: outgoing.to, cc: outgoing.cc, bcc: mode == .draft ? outgoing.bcc : [], subject: outgoing.subject,
-            text: outgoing.body, html: outgoing.html, attachments: attachments, messageID: "\(UUID().uuidString)@\(domain)", date: now)
+            text: outgoing.body, html: outgoing.html, attachments: attachments, messageID: "\(UUID().uuidString)@\(domain)", date: now,
+            inReplyTo: outgoing.inReplyTo, references: outgoing.references)
 
         let scratch = directory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: scratch) }
@@ -258,7 +264,9 @@ struct ImportComposer {
             throw ToolError(
                 "Mail has not stored the draft's body yet, so nothing was sent. The message is in \(drafts.path) (id \(draft.message.id)); send it from Mail or try send_draft.")
         }
-        try await automation.redirect(draft.message.id, in: MailboxTarget(drafts), to: outgoing.to, cc: outgoing.cc, bcc: outgoing.bcc)
+        // The headers carry the names; Mail's recipients take the address alone.
+        func bare(_ list: [String]) -> [String] { list.map { MIME.parseAddressList($0).first?.address ?? $0 } }
+        try await automation.redirect(draft.message.id, in: MailboxTarget(drafts), to: bare(outgoing.to), cc: bare(outgoing.cc), bcc: bare(outgoing.bcc))
         return Result(draftID: nil, leftover: leftover)
     }
 

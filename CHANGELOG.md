@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `reply_to_message` drafts no longer put the reply inside the quoted original (issue #10). Mail 16 wraps any body a
+  script sets in its quote, so with Mail's compose the reply read as quoted text in other mail apps and the plain-text
+  part was empty. With Settings › Sending › **Write mail without Mail's reply quote** (`importCompose`) on, replies now
+  take the import route as new mail does: the server writes the reply itself, with `In-Reply-To` and `References`
+  from the original, the reply above the quote in both the plain-text and the HTML part, sent from the address the
+  original went to (or, for mail that came by Bcc, a list or an alias, the account that holds it). Recipients follow
+  Mail's Reply and Reply All: every Reply-To address, the recipients of a message you sent, the original's Cc kept in
+  Cc, each with its name. Sending (now or with `send_at`) is Mail's Redirect of that draft, so Mail does not mark the
+  original as replied. `mode: "open"` and originals without a Message-ID still go through Mail's reply. With the
+  setting off, a reply's result says how to turn it on (Mail 16 and later). Reproduced live on Mail 16.0 (3901.300).
+- The import route writes the sender with its account's full name: Mail 16 gives the address alone.
+
 ## [0.8.0] - 2026-12-17
 
 ### Added

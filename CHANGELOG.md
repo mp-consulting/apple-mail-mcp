@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-17
+
 ### Added
 - The menu bar app shares one icon with the other MP Consulting menu bar apps while two or more are
   running ([menubar-kit](https://github.com/mp-consulting/menubar-kit)). Choosing Apple Mail MCP there
@@ -542,7 +544,8 @@ First release.
   and a reply or forward waiting for approval links to the original.
 - Skills in the Claude tab are listed by their Claude Code slash command (`/mail-triage`…); click to copy.
 
-[Unreleased]: https://github.com/mp-consulting/apple-mail-mcp/compare/v0.7.4...HEAD
+[Unreleased]: https://github.com/mp-consulting/apple-mail-mcp/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/mp-consulting/apple-mail-mcp/compare/v0.7.4...v0.8.0
 [0.7.4]: https://github.com/mp-consulting/apple-mail-mcp/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/mp-consulting/apple-mail-mcp/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/mp-consulting/apple-mail-mcp/compare/v0.7.1...v0.7.2

@@ -489,6 +489,12 @@ extension MailToolbox {
         guard let original = candidates.first(where: { m in boxes.first { $0.id == m.mailboxID }.map { $0.role != .drafts && $0.role != .outbox } ?? false }),
               let mailbox = boxes.first(where: { $0.id == original.mailboxID })
         else { throw ToolError("The message to reply to is no longer in Mail.") }
+        if settings.current.importCompose, try await replyViaImport(
+            try store.detail(id: original.id), replyAll: reply.replyAll, cc: send.cc, bcc: send.bcc, subject: send.subject, body: send.body, html: send.html,
+            attachments: send.attachments, mode: .send) != nil
+        {
+            return
+        }
         _ = try await automation.reply(
             to: original.id, in: MailboxTarget(mailbox), body: send.body, html: send.html, replyAll: reply.replyAll, cc: send.cc,
             bcc: send.bcc, attachments: send.attachments, mode: .send)

@@ -159,16 +159,112 @@ extension MailToolbox {
         }
     }
 
-    /// Who a reply goes to: the Reply-To (or sender), and with reply all the other recipients except the user.
-    func replyRecipients(_ original: MessageDetail, replyAll: Bool) throws -> [String] {
+    /// Who a reply goes to, as Mail's Reply and Reply All address it: every Reply-To address (or the sender); for a
+    /// message you sent, its recipients instead. Reply all adds the other recipients, the original's Cc staying in
+    /// Cc, without your own addresses. Each is "Name <address>" when the original named it.
+    func replyAddressing(_ original: MessageDetail, replyAll: Bool) throws -> (to: [String], cc: [String]) {
         let own = try store.ownAddresses()
-        var recipients = [(original.replyTo.first ?? original.summary.sender).address]
+        func isOwn(_ address: EmailAddress) -> Bool { own.contains(address.address.lowercased()) }
+        let fromMe = isOwn(original.summary.sender)
+        var to = fromMe ? original.to : (original.replyTo.isEmpty ? [original.summary.sender] : original.replyTo)
+        var cc: [EmailAddress] = []
         if replyAll {
-            recipients += (original.to + original.cc).map(\.address).filter { !own.contains($0.lowercased()) }
+            if !fromMe { to += original.to.filter { !isOwn($0) } }
+            cc = original.cc.filter { !isOwn($0) }
         }
         var seen = Set<String>()
-        return recipients.filter { seen.insert($0.lowercased()).inserted }
+        to = to.filter { seen.insert($0.address.lowercased()).inserted }
+        cc = cc.filter { seen.insert($0.address.lowercased()).inserted }
+        return (to.map(Self.headerAddress), cc.map(Self.headerAddress))
     }
+
+    /// Everyone a reply goes to (To, then Cc), as bare addresses: what the send approval shows and a scheduled send keeps.
+    func replyRecipients(_ original: MessageDetail, replyAll: Bool) throws -> [String] {
+        let addressing = try replyAddressing(original, replyAll: replyAll)
+        return (addressing.to + addressing.cc).map { MIME.parseAddressList($0).first?.address ?? $0 }
+    }
+
+    /// `"Name" <address>`, quoted so a name with a comma stays one address; the address alone without a name.
+    static func headerAddress(_ address: EmailAddress) -> String {
+        guard let name = address.name, !name.isEmpty else { return address.address }
+        return "\"\(name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" <\(address.address)>"
+    }
+
+    /// Saves or sends a reply through the import route (``composeViaImport``), with the threading headers Mail's own
+    /// reply would add. nil when the usual reply should run: setting off, `.open`, an original without a Message-ID
+    /// (nothing to thread on), or a message the route cannot take.
+    func replyViaImport(
+        _ original: MessageDetail, replyAll: Bool, cc: [String], bcc: [String], subject: String, body: String, html: String?,
+        attachments: [String], mode: DeliveryMode
+    ) async throws -> ImportComposer.Result? {
+        guard settings.current.importCompose, mode != .open, let threading = Self.replyThreading(original) else { return nil }
+        let addressing = try replyAddressing(original, replyAll: replyAll)
+        var seen = Set((addressing.to + addressing.cc).compactMap { MIME.parseAddressList($0).first?.address.lowercased() })
+        let extraCc = cc.filter { seen.insert((MIME.parseAddressList($0).first?.address ?? $0).lowercased()).inserted }
+        let outgoing = OutgoingMessage(
+            from: try replySender(original), to: addressing.to, cc: addressing.cc + extraCc, bcc: bcc,
+            subject: subject, body: body, html: html, attachments: attachments, inReplyTo: threading.inReplyTo,
+            references: threading.references)
+        return try await composeViaImport(outgoing, mode: mode)
+    }
+
+    /// `In-Reply-To` and `References` for a reply: the original's Message-ID, after its own References (or, without
+    /// them, its In-Reply-To), as RFC 5322 § 3.6.4 describes. nil when the original has no Message-ID.
+    static func replyThreading(_ original: MessageDetail) -> (inReplyTo: String, references: [String])? {
+        guard let id = original.summary.messageIDHeader, !id.isEmpty else { return nil }
+        func header(_ name: String) -> String {
+            original.headers.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value ?? ""
+        }
+        var references = messageIDs(in: header("References"))
+        if references.isEmpty { references = Array(messageIDs(in: header("In-Reply-To")).prefix(1)) }
+        references.removeAll { $0 == id }
+        return (id, references + [id])
+    }
+
+    /// The `<…>` message ids in a header, without their angle brackets.
+    static func messageIDs(in header: String) -> [String] {
+        var ids: [String] = []
+        var rest = header[...]
+        while let open = rest.firstIndex(of: "<"), let close = rest[open...].firstIndex(of: ">") {
+            let id = rest[rest.index(after: open)..<close].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !id.isEmpty, !ids.contains(id) { ids.append(id) }
+            rest = rest[rest.index(after: close)...]
+        }
+        return ids
+    }
+
+    /// The address a reply leaves from, as Mail's own reply picks it: yours the original was sent to (or sent from),
+    /// else the first address of the account that holds the original (mail that came by Bcc, a list or an alias);
+    /// nil (Mail's default sender) when neither is known.
+    func replySender(_ original: MessageDetail) throws -> String? {
+        let own = try store.ownAddresses()
+        if let match = ([original.summary.sender] + original.to + original.cc).first(where: { own.contains($0.address.lowercased()) }) {
+            return match.address
+        }
+        return try store.accounts().first { $0.id == original.summary.accountID }?.emailAddresses.first
+    }
+
+    /// Mail 16 puts a body set by scripting inside its quote wrapper, so a reply through Mail's
+    /// compose reads as part of the quote in other mail apps, and its plain-text part is empty (issue #10). Said when
+    /// the import route, which avoids it, is off.
+    func replyQuoteNote(_ mode: DeliveryMode) -> String? {
+        #if os(macOS)
+        guard mode != .open, !settings.current.importCompose, Self.mailWrapsScriptedBodies else { return nil }
+        return "Mail may show this reply inside the quoted original. Turn on Settings › Sending › "
+            + "\"Write mail without Mail's reply quote\" in the Apple Mail MCP menu bar app to avoid it."
+        #else
+        return nil
+        #endif
+    }
+
+    #if os(macOS)
+    /// Mail 16 and later wrap a body set by scripting in their quote (reproduced on 16.0, builds 3864.600 and 3901.300).
+    static let mailWrapsScriptedBodies: Bool = {
+        let info = Bundle(url: URL(filePath: "/System/Applications/Mail.app"))?.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? ""
+        return (Int(version.split(separator: ".").first ?? "") ?? 0) >= 16
+    }()
+    #endif
 
     /// The reply body with a plain-text quote of the original below it.
     static func quotedReply(body: String, original: MessageDetail) -> String {
@@ -263,13 +359,25 @@ extension MailToolbox {
                     cc: cc, bcc: bcc, subject: subject, body: body, attachments: attachments,
                     originalLink: original.summary.mailLink)
             }
+            if let imported = try await self.replyViaImport(
+                original, replyAll: replyAll, cc: cc, bcc: bcc, subject: subject, body: fullBody, html: fullHTML,
+                attachments: attachments, mode: mode)
+            {
+                return ToolReply(
+                    json: .obj(
+                        self.draftResult(mode, draftID: imported.draftID) + [("in_reply_to", .int(id)), ("subject", .string(subject))]
+                            + Self.importNotes(imported)),
+                    summary: "reply \(mode.rawValue) (import): \(Render.truncate(subject, 60))", messageID: imported.draftID ?? id)
+            }
             let started = (try? self.store.maxMessageRowID()) ?? .max
             let handle = try await automation.reply(
                 to: id, in: MailboxTarget(mailbox), body: fullBody, html: fullHTML, replyAll: replyAll, cc: cc, bcc: bcc,
                 attachments: attachments, mode: mode)
             let draftID = mode == .draft ? await self.settleDraft(handle, subject: subject, after: started) : nil
             return ToolReply(
-                json: .obj(self.draftResult(mode, draftID: draftID) + [("in_reply_to", .int(id)), ("subject", .string(subject))]),
+                json: .obj(
+                    self.draftResult(mode, draftID: draftID) + [("in_reply_to", .int(id)), ("subject", .string(subject))]
+                        + [("note", self.replyQuoteNote(mode).map(JSON.string))]),
                 summary: "reply \(mode.rawValue): \(Render.truncate(subject, 60))", messageID: draftID ?? id)
         }
     }

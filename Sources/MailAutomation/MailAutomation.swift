@@ -39,12 +39,18 @@ public struct OutgoingMessage: Sendable, Hashable {
     /// Formatted body; when set, Mail sends a multipart HTML email.
     public var html: String?
     public var attachments: [String]
+    /// For a reply: the original's Message-ID, without angle brackets (the `In-Reply-To` header).
+    public var inReplyTo: String?
+    /// For a reply: the thread's Message-IDs, oldest first, without angle brackets (the `References` header).
+    public var references: [String]
 
     public init(
         from: String? = nil, to: [String], cc: [String] = [], bcc: [String] = [], subject: String, body: String,
-        html: String? = nil, attachments: [String] = []
+        html: String? = nil, attachments: [String] = [], inReplyTo: String? = nil, references: [String] = []
     ) {
         self.html = html
+        self.inReplyTo = inReplyTo
+        self.references = references
         self.from = from
         self.to = to
         self.cc = cc
@@ -488,15 +494,28 @@ public final class MailAutomation: MailAutomating {
 
     public func sender(for address: String?) async throws -> String? {
         try await run { mail in
-            // A hidden compose object with no content (so nothing for Mail to wrap): Mail fills in the sender, and
-            // turns an address into "Name <address>" with the account's name.
+            // A hidden compose object with no content (so nothing for Mail to wrap): Mail fills in the sender (its
+            // default when none is set).
             let message = try mail.make("bcke", properties: ["pvis": NSAppleEventDescriptor(boolean: false)])
             defer { _ = try? mail.send("core", "clos", direct: message, ["savo": NSAppleEventDescriptor(enumCode: fourCC("no  "))]) }
             if let address, !address.isEmpty {
                 try mail.set(MailSpec.property("sndr", of: message), to: NSAppleEventDescriptor(string: address))
             }
-            let sender = try mail.get(MailSpec.property("sndr", of: message)).stringValue
-            return (sender?.isEmpty ?? true) ? nil : sender
+            guard let sender = try mail.get(MailSpec.property("sndr", of: message)).stringValue, !sender.isEmpty else { return nil }
+            if sender.contains("<") { return sender }
+            // Mail 16 gives the address alone when it is set (live, 2026-12-17); its own compose writes the account's
+            // full name with it, so add that.
+            let every = MailSpec.every("mact", of: nil)
+            let names = AEValue(try mail.get(MailSpec.property("flln", of: every))).list
+            let addresses = AEValue(try mail.get(MailSpec.property("emad", of: every))).list
+            for (index, list) in addresses.enumerated() where index < names.count
+                && list.list.contains(where: { $0.string?.caseInsensitiveCompare(sender) == .orderedSame })
+            {
+                if let name = names[index].string, !name.isEmpty {
+                    return "\"\(name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" <\(sender)>"
+                }
+            }
+            return sender
         }
     }
 }

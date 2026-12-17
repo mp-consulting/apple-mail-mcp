@@ -113,6 +113,148 @@ final class ImportComposeTests {
         #expect(composes() == 1)
     }
 
+    func replies() -> Int { h.automation.calls.filter { if case .reply = $0 { true } else { false } }.count }
+
+    /// The decoded text/plain part of the last imported source.
+    func importedText() throws -> String {
+        let source = try #require(imported.value.last)
+        let part = try #require(source.components(separatedBy: "Content-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: base64\n\n").last)
+        let encoded = part.prefix { $0 != "-" && $0 != "<" }.replacingOccurrences(of: "\n", with: "")
+        return String(decoding: try #require(Data(base64Encoded: encoded)), as: UTF8.self)
+    }
+
+    /// Issue #10: Mail's compose put the reply inside its quote wrapper and left the plain-text part empty.
+    @Test func replyDraftIsImportedWithTheReplyAboveTheQuote() async throws {
+        let json = try await h.json("reply_to_message", ["id": .int(Int(h.id("kickoff"))), "body": "Sounds good."])
+        #expect(json["result"] as? String == "saved to Drafts")
+        #expect(json["via"] as? String == "import")
+        #expect(json["note"] as? String == "Mail left an empty mailbox, On My Mac/Import; delete it in Mail when convenient.")
+        let draftID = try #require((json["draft_id"] as? NSNumber)?.int64Value)
+        #expect(try h.toolbox.store.message(id: draftID).mailboxID == h.fixture.drafts)
+        #expect(replies() == 0)
+        let source = try #require(imported.value.last)
+        #expect(source.contains("In-Reply-To: <kickoff@example.test>"))
+        #expect(source.contains("References: <kickoff@example.test>"))
+        #expect(source.contains("To: \"Alice Martin\" <alice@example.test>"))
+        #expect(source.contains("Subject: Re: Project kickoff"))
+        // Sent from the address the original went to, and no quote wrapper around the reply.
+        #expect(source.contains("From: me@icloud.test"))
+        #expect(!source.contains("blockquote"))
+        let text = try importedText()
+        #expect(text.hasPrefix("Sounds good.\n\nOn "))
+        #expect(text.contains("> Let's discuss the Kubernetes cluster"))
+    }
+
+    @Test func replySendRedirectsTheImportedDraft() async throws {
+        let json = try await h.json(
+            "reply_to_message", ["id": .int(Int(h.id("kickoff"))), "body": "On it.", "cc": ["c@example.com"], "mode": "send"])
+        #expect(json["result"] as? String == "sent")
+        #expect(json["via"] as? String == "import")
+        let redirect = h.automation.calls.compactMap { call -> ([String], [String])? in
+            if case .redirect(_, let box, let to, let cc, _) = call, box.path == "Drafts" { (to, cc) } else { nil }
+        }
+        #expect(redirect.count == 1)
+        #expect(redirect.first?.0 == ["alice@example.test"] && redirect.first?.1 == ["c@example.com"])
+        #expect(replies() == 0)
+    }
+
+    @Test func replyCarriesTheThreadsReferences() async throws {
+        var message = FixtureMessage(
+            subject: "Re: Plan", from: StandardFixture.alice, to: [StandardFixture.me], date: h.fixture.now, mailbox: h.fixture.inbox,
+            body: "Third in the thread")
+        message.messageID = "third@example.test"
+        message.extraHeaders = ["References: <first@example.test>\r\n <second@example.test>"]
+        let id = try h.fixture.store.addMessage(message)
+        _ = try await h.json("reply_to_message", ["id": .int(Int(id)), "body": "Agreed."])
+        let source = try #require(imported.value.last)
+        #expect(source.contains("In-Reply-To: <third@example.test>"))
+        #expect(source.contains("References: <first@example.test>\n <second@example.test>\n <third@example.test>"))
+        #expect(source.contains("Subject: Re: Plan\n"))
+    }
+
+    func addOriginal(_ configure: (inout FixtureMessage) -> Void) throws -> Int64 {
+        var message = FixtureMessage(
+            subject: "Plan", from: StandardFixture.alice, to: [StandardFixture.me], date: h.fixture.now, mailbox: h.fixture.inbox,
+            body: "Original")
+        message.messageID = "plan-\(UUID().uuidString)@example.test"
+        configure(&message)
+        return try h.fixture.store.addMessage(message)
+    }
+
+    func header(_ name: String) throws -> String? {
+        let source = try #require(imported.value.last)
+        return source.split(separator: "\n").first { $0.hasPrefix("\(name): ") }.map { String($0.dropFirst(name.count + 2)) }
+    }
+
+    @Test func replyAllKeepsCcInCc() async throws {
+        let bob = EmailAddress(address: "bob@example.test", name: "Bob")
+        let carol = EmailAddress(address: "carol@example.test", name: nil)
+        let id = try addOriginal { $0.to = [StandardFixture.me, bob]; $0.cc = [carol] }
+        _ = try await h.json("reply_to_message", ["id": .int(Int(id)), "body": "All", "reply_all": true, "cc": ["dan@example.test", "bob@example.test"]])
+        #expect(try header("To") == "\"Alice Martin\" <alice@example.test>, \"Bob\" <bob@example.test>")
+        #expect(try header("Cc") == "carol@example.test, dan@example.test")
+    }
+
+    @Test func replyToYourOwnMessageGoesToItsRecipients() async throws {
+        let id = try addOriginal { $0.from = StandardFixture.me; $0.to = [StandardFixture.bob]; $0.mailbox = h.fixture.sent }
+        _ = try await h.json("reply_to_message", ["id": .int(Int(id)), "body": "Following up"])
+        #expect(try header("To")?.contains(StandardFixture.bob.address) == true)
+        #expect(try header("To")?.contains(StandardFixture.me.address) == false)
+        #expect(try header("From") == StandardFixture.me.address)
+    }
+
+    @Test func replyGoesToEveryReplyToAddress() async throws {
+        let id = try addOriginal { $0.extraHeaders = ["Reply-To: a@example.test, \"B, Team\" <b@example.test>"] }
+        _ = try await h.json("reply_to_message", ["id": .int(Int(id)), "body": "Both"])
+        #expect(try header("To") == "a@example.test, \"B, Team\" <b@example.test>")
+    }
+
+    @Test func replyToListMailLeavesFromTheAccountThatGotIt() async throws {
+        let id = try addOriginal { $0.to = [EmailAddress(address: "team@lists.example.test", name: nil)] }
+        _ = try await h.json("reply_to_message", ["id": .int(Int(id)), "body": "Hi"])
+        #expect(try header("From") == StandardFixture.me.address)
+    }
+
+    @Test func replyHTMLKeepsTheReplyOutsideTheQuote() async throws {
+        _ = try await h.json("reply_to_message", ["id": .int(Int(h.id("kickoff"))), "html": "<p>Yes, <b>Tuesday</b>.</p>"])
+        let source = try #require(imported.value.last)
+        let part = try #require(source.components(separatedBy: "Content-Type: text/html; charset=utf-8\nContent-Transfer-Encoding: base64\n\n").last)
+        let encoded = part.prefix { $0 != "-" && $0 != "<" }.replacingOccurrences(of: "\n", with: "")
+        let html = String(decoding: try #require(Data(base64Encoded: encoded)), as: UTF8.self)
+        let reply = try #require(html.range(of: "<p>Yes, <b>Tuesday</b>.</p>"))
+        let quote = try #require(html.range(of: "<blockquote type=\"cite\">"))
+        #expect(reply.upperBound <= quote.lowerBound)
+        #expect(try importedText().hasPrefix("Yes, Tuesday."))
+    }
+
+    @Test func scheduledReplyGoesThroughImport() async throws {
+        h.approvals.beat()
+        let tomorrow = ISO8601DateFormatter().string(from: Date().addingTimeInterval(86_400))
+        _ = try await h.json("reply_to_message", ["id": .int(Int(h.id("kickoff"))), "body": "Later.", "send_at": .string(tomorrow)])
+        _ = await h.toolbox.runDueSchedules(now: Date().addingTimeInterval(2 * 86_400))
+        #expect(replies() == 0)
+        #expect(h.automation.calls.contains { if case .redirect = $0 { true } else { false } })
+        #expect(try #require(imported.value.last).contains("In-Reply-To: <kickoff@example.test>"))
+    }
+
+    @Test func replyOpenModeKeepsMailsReply() async throws {
+        let json = try await h.json("reply_to_message", ["id": .int(Int(h.id("kickoff"))), "body": "Hi", "mode": "open"])
+        #expect(json["via"] == nil && json["note"] == nil)
+        #expect(replies() == 1)
+    }
+
+    @Test func settingOffRepliesThroughMailAndSaysSo() async throws {
+        var settings = Harness.sendingAllowed
+        settings.importCompose = false
+        try settings.save(to: h.support.appending(path: "settings.json"))
+        let json = try await h.json("reply_to_message", ["id": .int(Int(h.id("kickoff"))), "body": "Hi"])
+        #expect(replies() == 1)
+        #expect(json["via"] == nil)
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 {
+            #expect((json["note"] as? String)?.contains("Write mail without Mail's reply quote") == true)
+        }
+    }
+
     @Test func settingOffUsesCompose() async throws {
         var settings = Harness.sendingAllowed
         settings.importCompose = false
@@ -169,6 +311,23 @@ struct MessageSourceTests {
         let words = MessageSource.encodedWord(String(repeating: "é", count: 60)).components(separatedBy: "\n ")
         #expect(words.count > 1)
         #expect(words.allSatisfy { $0.count <= 75 })
+    }
+
+    @Test func replyHeadersFollowTheOriginal() {
+        var message = MessageSource(
+            from: EmailAddress(address: "me@example.com"), to: ["a@example.com"], cc: [], bcc: [], subject: "Re: x", text: "y",
+            html: nil, attachments: [], messageID: "new@example.com", date: Date(timeIntervalSince1970: 0))
+        #expect(!String(decoding: message.data(), as: UTF8.self).contains("In-Reply-To"))
+        message.inReplyTo = "b@x"
+        message.references = ["a@x", "b@x"]
+        let text = String(decoding: message.data(), as: UTF8.self)
+        #expect(text.contains("In-Reply-To: <b@x>\nReferences: <a@x>\n <b@x>\n"))
+    }
+
+    @Test func messageIDsAreReadFromAHeader() {
+        #expect(MailToolbox.messageIDs(in: "<a@x> <b@x>\r\n\t<a@x> junk <c@x>") == ["a@x", "b@x", "c@x"])
+        #expect(MailToolbox.messageIDs(in: "") == [])
+        #expect(MailToolbox.messageIDs(in: "<unclosed@x") == [])
     }
 
     @Test func emlxStartsWithTheMessageLength() throws {

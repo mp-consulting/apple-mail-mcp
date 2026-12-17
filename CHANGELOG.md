@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- The menu bar app shares one icon with the other MP Consulting menu bar apps while two or more are
+  running ([menubar-kit](https://github.com/mp-consulting/menubar-kit)). Choosing Apple Mail MCP there
+  opens the usual panel. Settings > "Share one icon with other MP Consulting apps" turns it off.
+
 ## [0.7.4] - 2026-11-12
 
 ### Changed

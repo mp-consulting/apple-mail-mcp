@@ -3,6 +3,7 @@ import Foundation
 import MailAutomation
 import MailMCPKit
 import MailStore
+import MPMenuBarKit
 import Observation
 import ServiceManagement
 import UserNotifications
@@ -66,6 +67,8 @@ final class AgentModel {
     private var lastIndexRun = Date.distantPast
     private var tasks: [Task<Void, Never>] = []
     private var notifiedApprovals = Set<UUID>()
+    /// Set by the app delegate at launch; the Settings tab toggles grouping through it.
+    @ObservationIgnored var menuBarGroup: MenuBarGroup?
     var openApprovalWindow: (() -> Void)?
     var closeApprovalWindow: (() -> Void)?
 

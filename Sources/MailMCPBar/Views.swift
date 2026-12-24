@@ -1,6 +1,5 @@
 import MailMCPKit
 import MailStore
-import MPMenuBarKit
 import SwiftUI
 
 // One surface, sections and rows (no stacked cards). The send approval is the only emphasized block.
@@ -406,11 +405,6 @@ struct SettingsTab: View {
         SettingRow("Update installed skills with the app") { Toggle("", isOn: $model.settings.updateInstalledSkills).labelsHidden() }
         SettingRow("Open at login") {
             Toggle("", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) })).labelsHidden()
-        }
-        if let group = model.menuBarGroup {
-            SettingRow("Share one icon with other MP Consulting apps") {
-                Toggle("", isOn: Binding(get: { group.isEnabled }, set: { group.isEnabled = $0 })).labelsHidden()
-            }
         }
         Text("Version \(model.updater.currentVersion?.description ?? MailMCPVersion.current)\(model.updaterLine)")
             .font(.caption).foregroundStyle(.tertiary)

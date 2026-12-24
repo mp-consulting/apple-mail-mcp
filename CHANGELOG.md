@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The app always shares one menu bar icon with the other MP Consulting apps while two or more are running. The
+  switch for it is gone.
+
 ## [0.8.1] - 2026-12-17
 
 ### Fixed

@@ -13,7 +13,7 @@ let package = Package(
         .library(name: "MailMCPKit", targets: ["MailMCPKit"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "0.12.1"),
+        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "1.0.0"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.16.1"),  // the SDK's own; for `Transport`
         .package(url: "https://github.com/mp-consulting/menubar-kit.git", from: "0.4.0"),
     ],

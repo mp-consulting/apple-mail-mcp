@@ -29,12 +29,12 @@ BIN="$(swift build -c release $ARCH_FLAGS --scratch-path "$BUILD" --show-bin-pat
 
 [ -f Resources/AppIcon.icns ] || swift Scripts/make-icon.swift Resources
 
-# SwiftPM's build system can record the deployment target as the SDK version (`sdk 14.0` in LC_BUILD_VERSION, seen
-# with Xcode 27). macOS then treats the app as built for macOS 14 and gives it the pre-26 look: square-ish menu window,
+# SwiftPM's build system can record the deployment target as the SDK version (`sdk 15.0` in LC_BUILD_VERSION, seen
+# with Xcode 27). macOS then treats the app as built for macOS 15 and gives it the pre-26 look: square-ish menu window,
 # no Liquid Glass. Stamp the SDK the binaries were really built with (unsigned copies, before codesign).
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 stamp_sdk() {
-    vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace -output "$1.stamped" "$1"
+    vtool -set-build-version macos 15.0 "$SDK_VERSION" -replace -output "$1.stamped" "$1"
     mv "$1.stamped" "$1"
 }
 

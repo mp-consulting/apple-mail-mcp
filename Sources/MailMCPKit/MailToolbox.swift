@@ -348,7 +348,7 @@ public final class MailToolbox: @unchecked Sendable {
         Trace.mark("start")
         defer { Trace.flush(name) }
         guard let definition = listed.byName[name] else {
-            return .init(content: [.text(text: "Unknown tool \(name)", annotations: nil, _meta: nil)], isError: true)
+            return .init(content: [.text("Unknown tool \(name)")], isError: true)
         }
         // A line now, so a call that hangs (or a server that dies) still shows up, and with which tool.
         let entryID = UUID()
@@ -398,7 +398,7 @@ public final class MailToolbox: @unchecked Sendable {
             }
             activity.append(entry)
         }
-        return .init(content: [.text(text: text, annotations: nil, _meta: nil)], isError: ok ? nil : true)
+        return .init(content: [.text(text)], isError: !ok)
     }
 
     static let debugEnabled = ProcessInfo.processInfo.environment["APPLE_MAIL_MCP_DEBUG"] != nil
@@ -413,7 +413,7 @@ public final class MailToolbox: @unchecked Sendable {
         idempotent: Bool = false, openWorld: Bool = false
     ) -> Tool {
         Tool(
-            name: name, title: title, description: description, inputSchema: schema,
+            name: name, description: description, inputSchema: schema, title: title,
             annotations: .init(
                 title: title, readOnlyHint: kind == .read, destructiveHint: kind == .read ? nil : destructive,
                 idempotentHint: kind == .read ? nil : idempotent, openWorldHint: openWorld))

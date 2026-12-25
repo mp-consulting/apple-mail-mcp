@@ -54,7 +54,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.openApprovalWindow = { [weak self] in self?.showApprovals() }
         model.closeApprovalWindow = { [weak self] in self?.approvalPanel?.orderOut(nil) }
         model.start()
-        model.menuBarGroup = group
         group.start()
         syncGroup()
         if CommandLine.arguments.contains("--preview") { showPreview() }

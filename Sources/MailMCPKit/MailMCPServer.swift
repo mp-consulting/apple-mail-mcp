@@ -39,32 +39,39 @@ public enum MailMCPVersion {
 
 /// Binds a ``MailToolbox`` to an MCP `Server`.
 public enum MailMCPServer {
-    public static func make(toolbox: MailToolbox, watchInterval: TimeInterval = 5) async -> Server {
+    /// `clientName` names the client in the activity log, from what it said of itself.
+    public static func make(
+        toolbox: MailToolbox, watchInterval: TimeInterval = 5,
+        clientName: @escaping @Sendable (Implementation) -> String = { $0.title ?? $0.name }
+    ) async -> Server {
         let server = Server(
-            name: "apple-mail",
-            version: MailMCPVersion.build,
-            title: "Apple Mail",
+            info: Implementation(name: "apple-mail", version: MailMCPVersion.build, title: "Apple Mail"),
             instructions: MailToolbox.instructions,
             capabilities: .init(
                 prompts: .init(listChanged: false), resources: .init(subscribe: true, listChanged: false),
-                tools: .init(listChanged: false)))
-        await server.withMethodHandler(ListTools.self) { _ in
+                tools: .init(listChanged: false)),
+            // One client per session, named when it initializes: the 2026-07-28 revision has neither.
+            configuration: .handshake,
+            admissionCheck: { context in
+                if let client = context.clientInfo { toolbox.clientName = clientName(client) }
+            })
+        await server.setHandler(for: ListTools.self) { _, _ in
             ListTools.Result(tools: toolbox.listedDefinitions.map(\.tool))
         }
-        await server.withMethodHandler(CallTool.self) { params in
+        await server.setHandler(for: CallTool.self) { params, _ in
             await toolbox.call(params.name, arguments: params.arguments)
         }
         let resources = MailResources(toolbox: toolbox)
-        await server.withMethodHandler(ListResources.self) { _ in ListResources.Result(resources: resources.resources) }
-        await server.withMethodHandler(ReadResource.self) { params in try resources.read(params.uri) }
-        await server.withMethodHandler(ResourceSubscribe.self) { params in
+        await server.setHandler(for: ListResources.self) { _, _ in ListResources.Result(resources: resources.resources) }
+        await server.setHandler(for: ReadResource.self) { params, _ in try resources.read(params.uri) }
+        await server.setHandler(for: SubscribeToResource.self) { params, _ in
             try resources.subscribe(params.uri)
             _ = resources.changedSubscriptions()  // remember the current state; changes from here on are news
-            return Empty()
+            return .init()
         }
-        await server.withMethodHandler(ResourceUnsubscribe.self) { params in
+        await server.setHandler(for: UnsubscribeFromResource.self) { params, _ in
             resources.unsubscribe(params.uri)
-            return Empty()
+            return .init()
         }
         // Mail's database version is one cheap PRAGMA; nothing is read unless someone subscribed.
         Task { [weak server] in
@@ -75,8 +82,8 @@ public enum MailMCPServer {
                 }
             }
         }
-        await server.withMethodHandler(ListPrompts.self) { _ in ListPrompts.Result(prompts: toolbox.prompts) }
-        await server.withMethodHandler(GetPrompt.self) { params in
+        await server.setHandler(for: ListPrompts.self) { _, _ in ListPrompts.Result(prompts: toolbox.prompts) }
+        await server.setHandler(for: GetPrompt.self) { params, _ in
             try toolbox.prompt(named: params.name, arguments: params.arguments)
         }
         return server
@@ -98,7 +105,7 @@ public enum MailMCPServer {
                 let result = await toolbox.call(call.name, arguments: call.arguments)
                 if let reply = try? ToolCallFastPath.reply(to: call, result: result) { try? transport.write(line: reply) }
             }
-            if #available(macOS 15.0, *), toolbox.runsOnReaderThread(call.name, arguments: call.arguments) {
+            if toolbox.runsOnReaderThread(call.name, arguments: call.arguments) {
                 // A quick read runs right here, on the thread that read the request: no other thread to wake on a
                 // busy Mac. Should it await something, it carries on wherever that resumes.
                 Task(executorPreference: InlineExecutor.shared, priority: .userInitiated) { await respond() }
@@ -107,11 +114,9 @@ public enum MailMCPServer {
             }
             return true
         })
-        try await server.start(transport: transport) { clientInfo, _ in
-            toolbox.clientName = clientInfo.title ?? clientInfo.name
-        }
-        await server.waitUntilCompleted()
-        toolbox.activity?.flush()
+        defer { toolbox.activity?.flush() }
+        try await server.start(transport: transport)
+        try await server.waitUntilFinished()
     }
 }
 
@@ -146,7 +151,6 @@ final class RunningCalls: @unchecked Sendable {
 }
 
 /// Runs each job on the thread that enqueues it (see `runStdio`).
-@available(macOS 15.0, *)
 final class InlineExecutor: TaskExecutor {
     static let shared = InlineExecutor()
 

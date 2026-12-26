@@ -359,16 +359,20 @@ final class NewMailTests {
 
     @Test func resourcesNotifySubscribers() async throws {
         let server = await MailMCPServer.make(toolbox: h.toolbox, watchInterval: 0.1)
-        let (clientTransport, serverTransport) = await InMemoryTransport.createConnectedPair()
+        let (clientTransport, serverTransport) = await InMemoryTransport.makePair()
         try await server.start(transport: serverTransport)
         let client = Client(name: "test-client", version: "1.0")
         let updates = UpdateBox()
-        await client.onNotification(ResourceUpdatedNotification.self) { message in updates.add(message.params.uri) }
+        await client.addNotificationHandler(for: ResourceUpdatedNotification.self) { message in updates.add(message.params.uri) }
         _ = try await client.connect(transport: clientTransport)
-        let (resources, _) = try await client.listResources()
+        let resources = try await client.listResources().resources
         #expect(resources.map(\.uri) == [MailResources.unreadURI, MailResources.needsResponseURI])
-        let contents = try await client.readResource(uri: MailResources.unreadURI)
-        #expect(contents.first?.text?.contains("Project kickoff") == true)
+        let contents = try await client.readResource(uri: MailResources.unreadURI).contents
+        guard case .text(let unread) = contents.first?.body else {
+            Issue.record("no text")
+            return
+        }
+        #expect(unread.contains("Project kickoff"))
         try await client.subscribeToResource(uri: MailResources.unreadURI)
         try await Task.sleep(nanoseconds: 300_000_000)
         #expect(updates.uris.isEmpty)

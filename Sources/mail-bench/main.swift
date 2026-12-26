@@ -223,17 +223,15 @@ final class MCPProcess {
                 try await Task.sleep(nanoseconds: 100_000_000)
             }
             let token = http.token
-            transport = HTTPClientTransport(endpoint: endpoint, streaming: false) { request in
-                var request = request
+            transport = HTTPClientTransport(endpoint: endpoint, opensStandaloneStream: false, requestModifier: { request in
                 if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-                return request
-            }
+            })
         } else {
             // Blocking reads, not the SDK's 10 ms polling, so the client adds no latency of its own to any server.
             transport = LineTransport(
                 input: output.fileHandleForReading.fileDescriptor, output: input.fileHandleForWriting.fileDescriptor)
         }
-        let client = Client(name: "mail-bench", version: "1.0")
+        let client = Client(name: "mail-bench", version: "1.0", configuration: .init(protocolMode: .handshake))  // what every server here speaks
         self.client = client
         // A server that never answers `initialize` would hang the whole run: give up on it.
         let process = self.process
@@ -275,10 +273,10 @@ final class MCPProcess {
         let result = await withTaskGroup(of: (Bool, String?, String)?.self) { group in
             group.addTask {
                 do {
-                    let (content, isError) = try await client.callTool(name: tool, arguments: arguments)
+                    let result = try await client.callTool(name: tool, arguments: arguments)
                     var text = ""
-                    for item in content { if case .text(let t, _, _) = item { text += t } }
-                    let looksLikeError = isError == true || text.hasPrefix("Error") || text.contains("timed out")
+                    for item in result.content { if case .text(let t, _, _) = item { text += t } }
+                    let looksLikeError = result.isError || text.hasPrefix("Error") || text.contains("timed out")
                     return (!looksLikeError, looksLikeError ? String(text.prefix(300)) : nil, text)
                 } catch {
                     return (false, "\(error)".prefix(80).description, "")

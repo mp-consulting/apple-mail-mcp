@@ -250,35 +250,34 @@ struct ProtocolTests {
         let h = try Harness()
         defer { h.remove() }
         let server = await MailMCPServer.make(toolbox: h.toolbox)
-        let (clientTransport, serverTransport) = await InMemoryTransport.createConnectedPair()
-        let toolbox = h.toolbox
-        try await server.start(transport: serverTransport) { info, _ in toolbox.clientName = info.name }
+        let (clientTransport, serverTransport) = await InMemoryTransport.makePair()
+        try await server.start(transport: serverTransport)
         let client = Client(name: "test-client", version: "1.0")
         let initialized = try await client.connect(transport: clientTransport)
-        #expect(initialized.serverInfo.name == "apple-mail")
+        #expect(initialized.serverInfo?.name == "apple-mail")
         #expect(initialized.instructions?.contains("search_messages") == true)
-        let (tools, _) = try await client.listTools()
+        let tools = try await client.listTools().tools
         #expect(tools.count == h.toolbox.listedDefinitions.count)
-        let (content, isError) = try await client.callTool(name: "search_messages", arguments: ["subject": "Invoice"])
-        #expect(isError != true)
-        guard case .text(let text, _, _) = content.first else {
+        let found = try await client.callTool(name: "search_messages", arguments: ["subject": "Invoice"])
+        #expect(!found.isError)
+        guard case .text(let text, _, _) = found.content.first else {
             Issue.record("no text content")
             return
         }
         #expect(text.contains("\"subject\":\"Invoice 42\""))
-        let (errorContent, errorFlag) = try await client.callTool(name: "get_message", arguments: ["id": 123_456])
-        #expect(errorFlag == true)
-        if case .text(let message, _, _) = errorContent.first { #expect(message.contains("No message with id 123456")) }
+        let missing = try await client.callTool(name: "get_message", arguments: ["id": 123_456])
+        #expect(missing.isError)
+        if case .text(let message, _, _) = missing.content.first { #expect(message.contains("No message with id 123456")) }
         #expect(h.toolbox.clientName == "test-client")
-        let (prompts, _) = try await client.listPrompts()
-        #expect(prompts.map(\.name) == SkillCatalog.all.map(\.name))
+        let prompts = try await client.listPrompts().prompts
+        #expect(prompts.map(\.name) == MailMCPKit.SkillCatalog.all.map(\.name))
         let triage = try await client.getPrompt(name: "mail-triage", arguments: ["request": "only work mail"])
-        guard case .text(let instructions) = triage.messages.first?.content else {
+        guard case .text(let instructions, _, _) = triage.messages.first?.content else {
             Issue.record("no prompt text")
             return
         }
         #expect(instructions.hasPrefix("# Mail triage") && instructions.hasSuffix("only work mail"))
-        #expect(!instructions.contains("name: mail-triage") && !instructions.contains(SkillCatalog.marker))
+        #expect(!instructions.contains("name: mail-triage") && !instructions.contains(MailMCPKit.SkillCatalog.marker))
         await #expect(throws: (any Error).self) { _ = try await client.getPrompt(name: "nope") }
         await client.disconnect()
         await server.stop()
@@ -363,7 +362,7 @@ struct ToolCallFastPathTests {
             #"{"jsonrpc":"2.0","id":"abc","method":"tools/call","params":{"name":"list_accounts"}}"#)))
         #expect(noArguments.arguments == nil && String(decoding: noArguments.id, as: UTF8.self) == #""abc""#)
         // As the SDK's own client (JSONEncoder) writes it.
-        let encoded = try JSONEncoder().encode(CallTool.request(id: .number(7), .init(name: "list_accounts")))
+        let encoded = try JSONEncoder().encode(CallTool.request(.init(name: "list_accounts"), id: .number(7)))
         #expect(String(decoding: encoded, as: UTF8.self).contains(#"tools\/call"#))
         #expect(ToolCallFastPath.call(in: encoded)?.name == "list_accounts")
     }
@@ -384,7 +383,7 @@ struct ToolCallFastPathTests {
     @Test func replyIsWhatTheSDKSends() throws {
         let call = try #require(ToolCallFastPath.call(in: line(
             #"{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"list_accounts"}}"#)))
-        let result = CallTool.Result(content: [.text(text: #"{"accounts":["Work"]}"#, annotations: nil, _meta: nil)], isError: true)
+        let result = CallTool.Result(content: [.text(#"{"accounts":["Work"]}"#)], isError: true)
         let reply = try ToolCallFastPath.reply(to: call, result: result)
         let decoded = try JSONDecoder().decode(Response<CallTool>.self, from: reply)
         #expect(decoded.id == .number(42))
@@ -399,8 +398,8 @@ struct ToolCallFastPathTests {
             #"{"jsonrpc":"2.0","id":"r1","method":"tools/call","params":{"name":"list_accounts"}}"#)))
         let texts = ["", #"{"a":"q\"uo\\te","b":"line\nbreak"}"#, "tab\tcr\r\u{1}\u{1F}/é😀\u{2028}\u{7F}"]
         for text in texts {
-            for isError in [nil, true, false] as [Bool?] {
-                let result = CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)], isError: isError)
+            for isError in [true, false] {
+                let result = CallTool.Result(content: [.text(text)], isError: isError)
                 let reply = try ToolCallFastPath.reply(to: call, result: result)
                 let decoded = try JSONDecoder().decode(Response<CallTool>.self, from: reply)
                 #expect(decoded.id == .string("r1"))
@@ -408,7 +407,7 @@ struct ToolCallFastPathTests {
             }
         }
         // Anything else still goes through the SDK's encoder.
-        let other = CallTool.Result(content: [.text(text: "a", annotations: nil, _meta: nil), .text(text: "b", annotations: nil, _meta: nil)])
+        let other = CallTool.Result(content: [.text("a"), .text("b")])
         #expect(try JSONDecoder().decode(Response<CallTool>.self, from: ToolCallFastPath.reply(to: call, result: other)).result.get() == other)
     }
 

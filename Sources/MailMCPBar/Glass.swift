@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Liquid Glass on macOS 26+, with material fallbacks so the app also builds
-// with older SDKs (Swift < 6.2) and runs on macOS 14–15.
+// with older SDKs (Swift < 6.2) and runs on macOS 15.
 
 extension View {
     /// A glass panel (tinted when `tint` is given).

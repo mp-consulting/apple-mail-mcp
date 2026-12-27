@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-27
+
+### Fixed
+
+- Updating from the app no longer installs a version that needs a newer macOS than this Mac has. The next version will
+  need macOS 15: on macOS 14, install this one first.
+
 ## [0.8.1] - 2026-12-17
 
 ### Fixed
@@ -560,7 +567,8 @@ First release.
   and a reply or forward waiting for approval links to the original.
 - Skills in the Claude tab are listed by their Claude Code slash command (`/mail-triage`…); click to copy.
 
-[Unreleased]: https://github.com/mp-consulting/apple-mail-mcp/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/mp-consulting/apple-mail-mcp/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/mp-consulting/apple-mail-mcp/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/mp-consulting/apple-mail-mcp/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/mp-consulting/apple-mail-mcp/compare/v0.7.4...v0.8.0
 [0.7.4]: https://github.com/mp-consulting/apple-mail-mcp/compare/v0.7.3...v0.7.4

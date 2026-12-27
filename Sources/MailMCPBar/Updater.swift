@@ -226,6 +226,9 @@ import Security
         guard let version = (info?["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init),
               version == release.version
         else { throw InstallError("the download holds a different version than the release.") }
+        if let needed = AppVersion.missingSystem(for: info, running: ProcessInfo.processInfo.operatingSystemVersion) {
+            throw InstallError("it needs macOS \(needed) or later. This version keeps working.")
+        }
 
         if canReplace(app) {
             report(InstallProgress(step: "Installing…", fraction: 0.97))

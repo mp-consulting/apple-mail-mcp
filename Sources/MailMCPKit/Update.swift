@@ -24,6 +24,16 @@ public struct AppVersion: Comparable, Sendable, CustomStringConvertible {
     private func padded(to other: AppVersion) -> [Int] {
         numbers + Array(repeating: 0, count: max(other.numbers.count - numbers.count, 0))
     }
+
+    /// The macOS an app needs (`LSMinimumSystemVersion` in its Info.plist) when it is newer than `running`: macOS
+    /// would refuse to open that app. Nil when it runs here, or names no version.
+    public static func missingSystem(for info: NSDictionary?, running: OperatingSystemVersion) -> AppVersion? {
+        guard let needed = (info?["LSMinimumSystemVersion"] as? String).flatMap(AppVersion.init),
+              let current = AppVersion("\(running.majorVersion).\(running.minorVersion).\(running.patchVersion)"),
+              needed > current
+        else { return nil }
+        return needed
+    }
 }
 
 /// The newest published release, read from GitHub's `releases/latest` endpoint (which leaves out

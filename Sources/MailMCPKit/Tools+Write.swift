@@ -314,13 +314,17 @@ extension MailToolbox {
 
     /// How each mailbox's messages go to Trash: moved to their account's Trash mailbox, and counted once they show up
     /// there. An account with several Trash mailboxes uses the only one holding messages (some have a second, empty
-    /// one); without a single Trash the call is refused rather than falling back to `delete`, which removes by index.
+    /// one), except that below the inbox "Deleted Messages" gives way to any other; without a single Trash the call is
+    /// refused rather than falling back to `delete`, which removes by index.
     /// Gmail too: moving to `[Gmail]/Trash` drops the labels and leaves nothing in All Mail, as `delete` does (live).
     func trashSteps(_ groups: [(Mailbox, [MessageSummary])]) throws -> [ChangeStep] {
         let store = try self.store
         var trashes: [String: Mailbox] = [:]
         return try groups.map { mailbox, messages in
-            let candidates = try store.mailboxes(accountID: mailbox.accountID).filter { $0.role == .trash && $0.sourceMailboxID == nil }
+            var candidates = try store.mailboxes(accountID: mailbox.accountID).filter { $0.role == .trash && $0.sourceMailboxID == nil }
+            // With both, Mail uses "INBOX/Trash". Which one holds messages does not tell: Trash may just have been emptied.
+            let others = candidates.filter { $0.path.lowercased() != "inbox/deleted messages" }
+            if !others.isEmpty { candidates = others }
             if let trash = trashes[mailbox.accountID] {
                 return ChangeStep(source: mailbox, destination: trash, messages: messages, mustArrive: true)
             }

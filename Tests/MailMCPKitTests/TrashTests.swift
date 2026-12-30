@@ -83,6 +83,68 @@ final class TrashTests {
         #expect(h.automation.calls.count == 1)
     }
 
+    /// Issue #19: the server keeps every folder below the inbox.
+    @Test func trashBelowTheInbox() async throws {
+        let nested = try h.fixture.addNestedAccount()
+        let fixture = h.fixture
+        h.automation.onTrash = { ids, _ in for id in ids { _ = try? fixture.store.moveMessage(id, to: nested.trash) } }
+        let letter = try #require(nested.ids["letter"]), trashed = try #require(nested.ids["trashed"])
+        let json = try await h.json("trash_messages", ["ids": [.int(Int(letter)), .int(Int(trashed))]])
+        #expect(json["trashed"] as? Int == 1)
+        #expect(json["skipped_already_in_trash_or_junk"] as? [Int] == [Int(trashed)])
+        #expect(h.automation.calls == [.trash(
+            [letter], MailboxTarget(accountID: nested.id, path: "INBOX"), MailboxTarget(accountID: nested.id, path: "INBOX/Trash"))])
+    }
+
+    @Test(arguments: [false, true]) func trashBelowTheInboxWinsOverDeletedMessages(trashIsEmpty: Bool) async throws {
+        let nested = try h.fixture.addNestedAccount()
+        let fixture = h.fixture
+        let old = try fixture.store.addMailbox(accountID: nested.id, path: "INBOX/Deleted Messages")
+        _ = try fixture.store.addMessage(FixtureMessage(
+            subject: "Old", from: StandardFixture.alice, to: [nested.me], date: Date(), mailbox: old, body: "x"))
+        // Right after Trash was emptied, "Deleted Messages" is the only one holding messages.
+        if trashIsEmpty { _ = try fixture.store.moveMessage(try #require(nested.ids["trashed"]), to: nested.archive) }
+        h.automation.onTrash = { ids, _ in for id in ids { _ = try? fixture.store.moveMessage(id, to: nested.trash) } }
+        let letter = try #require(nested.ids["letter"])
+        let json = try await h.json("trash_messages", ["ids": [.int(Int(letter))]])
+        #expect(json["trashed"] as? Int == 1)
+        #expect(h.automation.calls == [.trash(
+            [letter], MailboxTarget(accountID: nested.id, path: "INBOX"), MailboxTarget(accountID: nested.id, path: "INBOX/Trash"))])
+    }
+
+    @Test func newslettersInWerbungBelowTheInboxCanBeTrashed() async throws {
+        let nested = try h.fixture.addNestedAccount()
+        let fixture = h.fixture
+        let werbung = try fixture.store.addMailbox(accountID: nested.id, path: "INBOX/Werbung")
+        let newsletter = try fixture.store.addMessage(FixtureMessage(
+            subject: "Newsletter", from: StandardFixture.carol, to: [nested.me], date: Date(), mailbox: werbung, body: "x"))
+        h.automation.onTrash = { ids, _ in for id in ids { _ = try? fixture.store.moveMessage(id, to: nested.trash) } }
+        let json = try await h.json("trash_messages", ["ids": [.int(Int(newsletter))]])
+        #expect(json["trashed"] as? Int == 1 && json["skipped_already_in_trash_or_junk"] == nil)
+    }
+
+    @Test func topLevelTrashWinsOverTheOneBelowTheInbox() async throws {
+        // Both hold messages: the top-level one is Mail's, whichever is in use.
+        let fixture = h.fixture
+        let extra = try fixture.store.addMailbox(accountID: fixture.icloud, path: "INBOX/Trash")
+        _ = try fixture.store.addMessage(FixtureMessage(
+            subject: "Old", from: StandardFixture.alice, to: [], date: Date(), mailbox: extra, body: "x"))
+        trashWorks()
+        let json = try await h.json("trash_messages", ["ids": [.int(Int(h.id("receipt")))]])
+        #expect(json["trashed"] as? Int == 1)
+        #expect(h.automation.calls == [.trash([h.id("receipt")], icloudInbox, icloudTrash)])
+    }
+
+    @Test func moveToTrashByNameBelowTheInbox() async throws {
+        let nested = try h.fixture.addNestedAccount()
+        _ = try h.fixture.store.addMailbox(accountID: nested.id, path: "INBOX/Deleted Messages")
+        let letter = try #require(nested.ids["letter"])
+        for (name, path) in [("trash", "INBOX/Trash"), ("Deleted Messages", "INBOX/Deleted Messages")] {
+            let json = try await h.json("move_messages", ["ids": [.int(Int(letter))], "to_mailbox": .string(name), "dry_run": true])
+            #expect((json["would_move"] as? [[String: Any]])?.first?["to"] as? String == path)
+        }
+    }
+
     @Test func gmailMovesToItsTrash() async throws {
         // Checked live (GmailTrashProbeTests): the labels go, All Mail keeps nothing, as with `delete`.
         let gmail = h.id("gmail")

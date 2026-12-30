@@ -171,7 +171,7 @@ public final class MailStore: @unchecked Sendable {
         }
 
         // With Mail running this runs on nearly every call, for new counts; a mailbox's URL (and so its name, path
-        // and role) does not change, so each is parsed once.
+        // and the role its path suggests) does not change, so each is parsed once.
         var mailboxes: [Int64: Mailbox] = [:]
         var schemes: [String: String] = [:]
         var table = Hasher()
@@ -195,6 +195,7 @@ public final class MailStore: @unchecked Sendable {
                 schemes[parsed.url.accountID] = parsed.url.scheme
             }
         }
+        MailboxRoleDetector.dropRolesTakenOutsideInbox(in: &mailboxes)
         let accountIDs = Set(schemes.keys)
         if accountIDs != namedAccountIDs {
             accountNames = AccountDirectory.names(for: accountIDs, accountsDatabase: location.accountsDatabase)
@@ -344,7 +345,12 @@ public final class MailStore: @unchecked Sendable {
         if !byPath.isEmpty { return byPath }
         if let role = MailboxRole(rawValue: lower.replacingOccurrences(of: " ", with: "_")) ?? roleAlias(lower) {
             let byRole = candidates.filter { $0.role == role }
-            if !byRole.isEmpty { return byRole }
+            if !byRole.isEmpty {
+                // Of several below one inbox ("INBOX/Trash" and "INBOX/Deleted Messages"), the one with that very name.
+                let named = byRole.filter { $0.path.lowercased() == "inbox/" + lower }
+                let namedAccounts = Set(named.map(\.accountID))
+                return named + byRole.filter { !namedAccounts.contains($0.accountID) }
+            }
         }
         let byName = candidates.filter { $0.name.lowercased() == lower }
         if !byName.isEmpty { return byName }

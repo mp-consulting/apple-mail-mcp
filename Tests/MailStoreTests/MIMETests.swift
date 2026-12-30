@@ -257,6 +257,23 @@ struct FileLayoutTests {
         #expect(try role("ews://A/Courrier%20ind%C3%A9sirable") == .junk)
     }
 
+    @Test func rolesDirectlyBelowTheInbox() throws {
+        func role(_ s: String) throws -> MailboxRole { MailboxRoleDetector.role(for: try #require(MailboxURL(s))) }
+        #expect(try role("imap://A/INBOX/Drafts") == .drafts)
+        #expect(try role("imap://A/INBOX/Sent") == .sent)
+        #expect(try role("imap://A/INBOX/Sent%20Messages") == .sent)
+        #expect(try role("imap://A/INBOX/Trash") == .trash)
+        #expect(try role("imap://A/INBOX/Spam") == .junk)
+        #expect(try role("imap://A/INBOX/Archive") == .archive)
+        #expect(try role("imap://A/Inbox/drafts") == .drafts)
+        #expect(try role("imap://A/inbox/Entw%C3%BCrfe") == .drafts)
+        // Only directly below, and only below the inbox.
+        #expect(try role("imap://A/INBOX/Projects") == .other)
+        #expect(try role("imap://A/INBOX/Projects/Sent") == .other)
+        #expect(try role("imap://A/Projects/INBOX/Sent") == .other)
+        #expect(try role("imap://A/INBOX2/Sent") == .other)
+    }
+
     @Test func emlxSurvivesCorruptLengthLine() {
         let huge = Data("\(Int.max)\nHello".utf8)
         #expect(EmlxFile(url: URL(filePath: "/tmp/1.emlx"), data: huge).message == Data("Hello".utf8))

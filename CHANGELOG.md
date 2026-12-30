@@ -13,6 +13,14 @@ All notable changes to this project are documented here. The format follows
 - **macOS 15 or later is required** (it was macOS 14): the MCP Swift SDK 1.0 needs it. 0.8.2 is the last version for
   macOS 14.
 
+### Fixed
+
+- Drafts, Sent, Trash, Junk and Archive are recognised on IMAP servers that keep every folder below the inbox
+  (`INBOX/Drafts`, `INBOX/Trash`…, issue #19). There, `trash_messages` was refused, `list_drafts` was empty, searches
+  included Trash and Junk, and `importCompose` silently used Mail's compose. A folder below the inbox counts only when
+  the account has none with the same role elsewhere, and `INBOX/Trash` goes before `INBOX/Deleted Messages`.
+  `INBOX/Werbung` stays an ordinary folder, since it may hold newsletters you filed.
+
 ## [0.8.2] - 2026-12-27
 
 ### Fixed

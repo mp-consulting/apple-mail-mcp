@@ -285,6 +285,12 @@ final class DraftToolTests {
         #expect(first?["to"] as? [String] == ["Bob <bob@example.test>"] && first?["cc"] as? [String] == ["Dan <dan@example.test>"])
     }
 
+    @Test func listsDraftsBelowTheInbox() async throws {
+        let nested = try h.fixture.addNestedAccount()
+        let json = try await h.json("list_drafts", ["account": "Nested"])
+        #expect(ids(json["drafts"]) == [nested.ids["draft"]])
+    }
+
     @Test func sendsADraftAndTrashesIt() async throws {
         let id = try addDraft("Proposal")
         let fixture = h.fixture

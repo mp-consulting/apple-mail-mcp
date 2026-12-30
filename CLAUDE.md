@@ -70,6 +70,8 @@ swift Scripts/make-icon.swift Resources
 - Gmail labels: a mailbox with `source` set holds no rows; its messages are linked through `labels`.
 - `.emlx` path: `<account>/<a>.mbox/<b>.mbox/<store-uuid>/Data/<reversed digits of rowid/1000>/Messages/<rowid>[.partial].emlx`;
   stripped attachments sit in `…/Attachments/<rowid>/<IMAP part>/<file>` with `X-Apple-Content-Length`.
+- Some IMAP servers (Dovecot) keep every folder below the inbox (`INBOX/Trash`). With both `INBOX/Trash` and
+  `INBOX/Deleted Messages` (or `INBOX/Sent` and `INBOX/Sent Messages`), Mail used `Trash` and `Sent` (2026-12).
 - Account names come from `~/Library/Accounts/Accounts4.sqlite` (description, else the parent's).
 - **Do not** delete messages that are already in Trash: Mail aborts (`deleteMessages` transfer crash).
 - **Do not** reply to or forward an unsent draft: Mail hangs.

@@ -61,7 +61,79 @@ final class MailStoreTests {
         #expect(throws: MailStoreError.self) { try store.resolveMailboxes("Nowhere") }
     }
 
+    @Test func foldersBelowTheInboxHaveRoles() throws {
+        let nested = try fixture.addNestedAccount()
+        let roles = Dictionary(uniqueKeysWithValues: try store.mailboxes(accountID: nested.id).map { ($0.path, $0.role) })
+        #expect(roles == [
+            "INBOX": .inbox, "INBOX/Archive": .archive, "INBOX/Drafts": .drafts, "INBOX/Sent": .sent, "INBOX/Spam": .junk,
+            "INBOX/Trash": .trash,
+        ])
+        // Its own address is found in its Sent mail, as for any account.
+        #expect(try store.resolveAccount("me@nested.test").id == nested.id)
+        #expect(try store.resolveMailboxes("junk", accountID: nested.id).map(\.id) == [nested.spam])
+    }
+
+    @Test func topLevelFoldersKeepTheRoleOverThoseBelowTheInbox() throws {
+        // iCloud has its own Trash ("Deleted Messages") and Sent; the nested account has none outside its inbox.
+        let nested = try fixture.addNestedAccount()
+        let extraTrash = try fixture.store.addMailbox(accountID: fixture.icloud, path: "INBOX/Trash")
+        let extraSent = try fixture.store.addMailbox(accountID: fixture.icloud, path: "INBOX/Sent")
+        #expect(try store.mailbox(id: extraTrash)?.role == .other)
+        #expect(try store.mailbox(id: extraSent)?.role == .other)
+        #expect(try store.mailbox(id: fixture.trash)?.role == .trash)
+        #expect(try store.mailbox(id: nested.trash)?.role == .trash)
+        // The top-level folder can also come later, or go away again.
+        let late = try fixture.store.addMailbox(accountID: nested.id, path: "Trash")
+        #expect(try store.mailbox(id: nested.trash)?.role == .other)
+        try fixture.store.removeMailbox(late)
+        #expect(try store.mailbox(id: nested.trash)?.role == .trash)
+        // Gmail's own folders count as top-level.
+        let gmailExtra = try fixture.store.addMailbox(accountID: fixture.gmail, path: "INBOX/Sent")
+        #expect(try store.mailbox(id: gmailExtra)?.role == .other)
+    }
+
+    @Test func aNameBelowTheInboxPicksThatFolder() throws {
+        let nested = try fixture.addNestedAccount()
+        let sentMessages = try fixture.store.addMailbox(accountID: nested.id, path: "INBOX/Sent Messages")
+        let deletedMessages = try fixture.store.addMailbox(accountID: nested.id, path: "INBOX/Deleted Messages")
+        func resolve(_ name: String) throws -> [Int64] { try store.resolveMailboxes(name, accountID: nested.id).map(\.id) }
+        #expect(try resolve("trash") == [nested.trash])
+        #expect(try resolve("Deleted Messages") == [deletedMessages])
+        #expect(try resolve("sent") == [nested.sent])
+        #expect(try resolve("Sent Messages") == [sentMessages])
+        // Without an account, the others' folders are still found by role.
+        #expect(Set(try store.resolveMailboxes("trash").map(\.id)) == [fixture.trash, nested.trash])
+    }
+
     // MARK: Search
+
+    @Test func defaultSearchLeavesOutTrashAndJunkBelowTheInbox() throws {
+        let nested = try fixture.addNestedAccount()
+        let old = try fixture.store.addMailbox(accountID: nested.id, path: "INBOX/Deleted Messages")
+        _ = try fixture.store.addMessage(FixtureMessage(
+            subject: "Nested old trash", from: StandardFixture.alice, to: [nested.me], date: fixture.now, mailbox: old, body: "x"))
+        let names = subjects(try search { $0.accountIDs = [nested.id] })
+        #expect(names.contains("Nested letter"))
+        #expect(!names.contains("Nested trashed") && !names.contains("Nested old trash") && !names.contains("Nested spam"))
+        let all = subjects(try search { $0.accountIDs = [nested.id]; $0.includeTrashAndJunk = true })
+        #expect(Set(all).isSuperset(of: ["Nested letter", "Nested trashed", "Nested old trash", "Nested spam"]))
+    }
+
+    /// "Werbung" (advertising) names a spam folder on some servers, but below the inbox it is as likely where
+    /// someone files newsletters: hiding those would go unnoticed.
+    @Test func defaultSearchKeepsAWerbungFolderBelowTheInbox() throws {
+        let nested = try fixture.addNestedAccount()
+        let werbung = try fixture.store.addMailbox(accountID: nested.id, path: "INBOX/Werbung")
+        _ = try fixture.store.addMessage(FixtureMessage(
+            subject: "Nested newsletter", from: StandardFixture.carol, to: [nested.me], date: fixture.now, mailbox: werbung, body: "x"))
+        let names = subjects(try search { $0.accountIDs = [nested.id] })
+        #expect(names.contains("Nested newsletter"))
+        #expect(!names.contains("Nested spam"))
+        #expect(try store.resolveMailboxes("junk", accountID: nested.id).map(\.id) == [nested.spam])
+        // At top level it stays the server's spam folder.
+        let top = try fixture.store.addMailbox(accountID: fixture.gmail, path: "Werbung")
+        #expect(try store.mailbox(id: top)?.role == .junk)
+    }
 
     @Test func defaultSearchExcludesTrashJunkAndDeletedRows() throws {
         let page = try search { _ in }

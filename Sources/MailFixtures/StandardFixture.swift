@@ -151,6 +151,41 @@ public struct StandardFixture: Sendable {
         try store.refreshCounts()
     }
 
+    /// An IMAP account whose server keeps every folder below the inbox (`INBOX/Drafts`, `INBOX/Trash`…).
+    public struct NestedAccount: Sendable {
+        public let id = "DDDDDDDD-0000-0000-0000-000000000004"
+        public let me = EmailAddress(address: "me@nested.test", name: "Me Nested")
+        public var inbox: Int64 = 0, archive: Int64 = 0, drafts: Int64 = 0, sent: Int64 = 0, spam: Int64 = 0, trash: Int64 = 0
+        /// One message per folder that holds any: `letter` (inbox), `draft`, `trashed`, `spam`.
+        public var ids: [String: Int64] = [:]
+    }
+
+    /// Adds a ``NestedAccount`` named "Nested"; the other accounts stay as they are.
+    public func addNestedAccount() throws -> NestedAccount {
+        var nested = NestedAccount()
+        try store.addAccount(id: nested.id, description: "Nested", username: nested.me.address)
+        nested.inbox = try store.addMailbox(accountID: nested.id, path: "INBOX")
+        nested.archive = try store.addMailbox(accountID: nested.id, path: "INBOX/Archive")
+        nested.drafts = try store.addMailbox(accountID: nested.id, path: "INBOX/Drafts")
+        nested.sent = try store.addMailbox(accountID: nested.id, path: "INBOX/Sent")
+        nested.spam = try store.addMailbox(accountID: nested.id, path: "INBOX/Spam")
+        nested.trash = try store.addMailbox(accountID: nested.id, path: "INBOX/Trash")
+
+        func add(_ subject: String, from: EmailAddress, to: EmailAddress, in mailbox: Int64) throws -> Int64 {
+            try store.addMessage(FixtureMessage(
+                subject: subject, from: from, to: [to], date: daysAgo(1), mailbox: mailbox, body: "\(subject) text"))
+        }
+        nested.ids["letter"] = try add("Nested letter", from: Self.alice, to: nested.me, in: nested.inbox)
+        nested.ids["draft"] = try add("Nested draft", from: nested.me, to: Self.bob, in: nested.drafts)
+        nested.ids["trashed"] = try add("Nested trashed", from: Self.alice, to: nested.me, in: nested.trash)
+        nested.ids["spam"] = try add("Nested spam", from: Self.carol, to: nested.me, in: nested.spam)
+        // Two, so that the account's own address is known from its Sent mail.
+        _ = try add("Nested sent 1", from: nested.me, to: Self.bob, in: nested.sent)
+        _ = try add("Nested sent 2", from: nested.me, to: Self.bob, in: nested.sent)
+        try store.refreshCounts()
+        return nested
+    }
+
     /// Opens a ``MailStore`` on the fixture.
     public func openStore() throws -> MailStore { try MailStore(location: location) }
 }

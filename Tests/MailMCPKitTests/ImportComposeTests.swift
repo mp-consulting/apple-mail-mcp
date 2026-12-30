@@ -72,6 +72,25 @@ final class ImportComposeTests {
         #expect(!source.contains("blockquote"))
     }
 
+    /// Issue #19: without a Drafts mailbox for the account, the message went through Mail's compose instead.
+    @Test func draftGoesToDraftsBelowTheInbox() async throws {
+        let fixture = h.fixture
+        let nested = try fixture.addNestedAccount()
+        // Mail lists an account's addresses itself, whatever its Sent mailbox is called.
+        _ = try h.toolbox.store.accounts()
+        try h.toolbox.store.registerOwnAddresses([nested.me.address], accountID: nested.id)
+        h.automation.onMove = { ids, target in
+            guard target == MailboxTarget(accountID: nested.id, path: "INBOX/Drafts") else { return }
+            for id in ids { _ = try? fixture.store.moveMessage(id, to: nested.drafts) }
+        }
+        let json = try await h.json(
+            "compose_email", ["from": "me@nested.test", "to": ["a@example.com"], "subject": "Bonjour", "body": "Text"])
+        #expect(json["via"] as? String == "import")
+        let draftID = try #require((json["draft_id"] as? NSNumber)?.int64Value)
+        #expect(try h.toolbox.store.message(id: draftID).mailboxID == nested.drafts)
+        #expect(composes() == 0)
+    }
+
     @Test func sendRedirectsTheDraftWithoutABccHeader() async throws {
         let json = try await h.json(
             "compose_email",
